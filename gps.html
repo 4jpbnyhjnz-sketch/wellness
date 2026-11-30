@@ -17885,7 +17885,19 @@ var NRG = window.NRG || (window.NRG = {});
       var low = [];
       idx.forEach(function (i, j) { var s = p.seq[j]; if (seqidx.indexOf(i) >= 0 && s.dur >= 8 && 60 * (s.dist || 0) / s.dur < 20) low.push(i); });
       var cut = false;
-      if (low.length) { var c = Math.max.apply(null, low); seqidx = seqidx.filter(function (i) { return i > c; }); cut = true; }
+      // Banc : on coupe jusqu'à la dernière séquence « immobile » seulement si,
+      // jusque-là, la plupart des séquences du joueur sont immobiles (joueur
+      // assis ou à l'échauffement). Un titulaire arrêté une fois pendant le
+      // match (blessure, regroupement loin du ballon) n'est plus coupé.
+      if (low.length) {
+        var c = -1, sorted = low.slice().sort(function (x, y) { return y - x; });
+        for (var li = 0; li < sorted.length && c < 0; li++) {
+          var cc = sorted[li], nl = 0, nt = 0;
+          idx.forEach(function (i, j) { var s = p.seq[j]; if (i <= cc && seqidx.indexOf(i) >= 0 && s.dur >= 8) { nt++; if (60 * (s.dist || 0) / s.dur < 20) nl++; } });
+          if (nt && nl / nt >= 0.5) c = cc;
+        }
+        if (c >= 0) { seqidx = seqidx.filter(function (i) { return i > c; }); cut = true; }
+      }
       var qa = [0, 1, 2, 3].map(function (k) { return agg(idx.map(function (i, j) { return (i >= B[k] && i < B[k + 1] && seqidx.indexOf(i) >= 0) ? p.seq[j] : null; }).filter(Boolean)); });
       var bl = p.blocks;
       var tot = { m1: totB(QN.slice(0, 2).filter(function (x) { return bl[x]; }).map(function (x) { return bl[x]; })),
