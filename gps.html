@@ -3993,7 +3993,8 @@ html.theme-light #perfUndoToast { background:#fff !important; color:#1d1d1b !imp
         <h2>Nouveau rapport</h2>
         <div class="nrg-files">
           <label class="nrg-file">CSV Catapult (périodes du match)<input type="file" id="nrgCsv" accept=".csv,text/csv" onchange="NRG.onCsv(this)"><small id="nrgCsvInfo">Séances « Temps de jeu effectif », blocs 0-20 … 60-80, coups d’envoi, chasses</small></label>
-          <label class="nrg-file">XML codage vidéo (facultatif)<input type="file" id="nrgXml" accept=".xml,text/xml" onchange="NRG.onXml(this)"><small id="nrgXmlInfo">Ajoute les 5 diapos tâches</small></label>
+          <label class="nrg-file">XML individuel (facultatif)<input type="file" id="nrgXml" accept=".xml,text/xml" onchange="NRG.onXml(this)"><small id="nrgXmlInfo">Un code par joueur : ajoute les 5 diapos tâches</small></label>
+          <label class="nrg-file">XML collectif (facultatif)<input type="file" id="nrgXmlCol" accept=".xml,text/xml" onchange="NRG.onXmlCol(this)"><small id="nrgXmlColInfo">NISSA RUGBY / ADV : cale les coups d’envoi MT1 et MT2</small></label>
           <label class="nrg-file">Logo adverse (facultatif)<input type="file" id="nrgLogo" accept="image/*" onchange="NRG.onLogo(this)"><small id="nrgLogoInfo"></small></label>
         </div>
         <div class="nrg-form">
@@ -17938,8 +17939,8 @@ var NRG = window.NRG || (window.NRG = {});
       var p = P[dev], ns = 0, ci = 0, ki = 0, out = [];
       p.tl.forEach(function (t) {
         if (t === 's') ns++;
-        else if (t === 'c') out.push({ kind: 'chase', pos: ns, vmax: (p.chase[ci++] || {}).vmax });
-        else if (t === 'k') out.push({ kind: 'ko', pos: ns, vmax: (p.ko[ki++] || {}).vmax });
+        else if (t === 'c') { var rc = p.chase[ci++] || {}; out.push({ kind: 'chase', pos: ns, vmax: rc.vmax, dur: rc.dur }); }
+        else if (t === 'k') { var rk = p.ko[ki++] || {}; out.push({ kind: 'ko', pos: ns, vmax: rk.vmax, dur: rk.dur }); }
       });
       return out;
     }
@@ -17950,11 +17951,14 @@ var NRG = window.NRG || (window.NRG = {});
       var used = {}, out = {};
       events(pl.dev).forEach(function (e) {
         var g = e.pos < pl.idx.length ? pl.idx[e.pos] : (pl.idx.length ? pl.idx[pl.idx.length - 1] + 1 : NS);
+        // même fenêtre que l'équipe (à 2 s près) : sinon le joueur est entré ou
+        // sorti pendant la fenêtre (valeur partielle, souvent en marchant)
         var cand = gev.filter(function (x) { return x.kind === e.kind && !used[x.label]; });
         var m = cand.filter(function (x) { return x.gpos === g; })[0] || cand.sort(function (a, b) { return Math.abs(a.gpos - g) - Math.abs(b.gpos - g); })[0];
         if (!m) return; used[m.label] = 1;
         var onField = pl.seqidx.length && (m.gpos > Math.min.apply(null, pl.seqidx) || Math.min.apply(null, pl.seqidx) === 0);
-        if (e.vmax != null && onField) out[m.label] = e.vmax;
+        var full = m.dur == null || e.dur == null || Math.abs(m.dur - e.dur) <= 2;
+        if (e.vmax != null && onField && full) out[m.label] = e.vmax;
       });
       pl.chase = out;
       delete pl.idx; delete pl.seqidx; delete pl.seqs;
@@ -17993,6 +17997,22 @@ var NRG = window.NRG || (window.NRG = {});
     var k1 = out.length ? out[0].s : 0, gap = 0, k2 = 0;
     for (var i = 1; i < out.length; i++) { var g = out[i].s - out[i - 1].s; if (g > gap) { gap = g; k2 = out[i].s - 6; } }
     return { inst: out, k1: Math.round(k1 * 10) / 10, k2: Math.round(k2 * 10) / 10 };
+  };
+  // XML collectif (codes « NISSA RUGBY - … », « ADV - … ») ou individuel (un code par joueur)
+  N.xmlKind = function (X) {
+    var n = 0; X.inst.forEach(function (x) { if (/^(NISSA RUGBY|ADV)\s*-|^Temps de jeu|^FIN ACTION|^ATS /i.test(x.code)) n++; });
+    return X.inst.length && n / X.inst.length > 0.5 ? 'col' : 'indiv';
+  };
+  // coups d'envoi lus dans le codage collectif : 1er coup d'envoi du match, puis
+  // 1er coup d'envoi après la plus grande coupure du temps de jeu (mi-temps)
+  N.kickoffs = function (X) {
+    var ko = X.inst.filter(function (x) { return /coup d.envoi/i.test(x.code); });
+    var tj = X.inst.filter(function (x) { return /^Temps de jeu effectif/i.test(x.code); });
+    if (!ko.length) return null;
+    var k1 = ko[0].s, cut = null, gap = 0;
+    for (var i = 1; i < tj.length; i++) { var g = tj[i].s - tj[i - 1].s; if (g > gap) { gap = g; cut = tj[i - 1].s; } }
+    var k2o = cut == null ? null : ko.filter(function (x) { return x.s > cut; })[0];
+    return { k1: Math.round(k1 * 10) / 10, k2: k2o ? Math.round(k2o.s * 10) / 10 : null };
   };
   N.tasks = function (R, X, k1, k2) {
     var QB = QN.map(function (k) { return R.blocks[k]; });
@@ -18417,9 +18437,13 @@ var NRG = window.NRG || (window.NRG = {});
         var pcs = [];
         ev.forEach(function (e, k) { var v = p.chase[e.label]; if (v == null) return; var pc = 100 * v / p.rec, x = namew + cw2 * k; pcs.push([pc, v]);
           var bg = pc >= 85 ? '#C0202C' : pc >= 70 ? '#F3C4C8' : null, fc = pc >= 85 ? CARD : pc >= 70 ? '#8E1B24' : INK;
-          if (bg) t += '<rect x="' + (x + 3).toFixed(0) + '" y="' + (y + 2) + '" width="' + (cw2 * 0.55).toFixed(0) + '" height="' + (rh - 4) + '" rx="3" fill="' + bg + '"/>';
-          t += T(x + 8, y + rh - 8, pc.toFixed(0) + ' %', n > 14 ? 13 : 15, fc, 'start', '700') + T(x + cw2 - 8, y + rh - 8, fr(v, 1), n > 14 ? 13 : 15, '#C77700', 'end', '700'); });
+          // une case = % et km/h de la MÊME chasse, encadrés ensemble
+          if (bg) t += '<rect x="' + (x + 4).toFixed(0) + '" y="' + (y + 2) + '" width="' + (cw2 - 8).toFixed(0) + '" height="' + (rh - 4) + '" rx="3" fill="' + bg + '"/>';
+          var kc = pc >= 85 ? CARD : pc >= 70 ? '#7A4300' : '#B36A00';
+          t += T(x + 12, y + rh - 8, pc.toFixed(0) + ' %', n > 14 ? 13 : 15, fc, 'start', '800') + T(x + cw2 - 12, y + rh - 8, fr(v, 1), n > 14 ? 13 : 15, kc, 'end', '600'); });
         if (pcs.length) t += T(W - 10, y + rh - 8, fr(sum(pcs.map(function (z) { return z[0]; })) / pcs.length) + ' % · ' + fr(sum(pcs.map(function (z) { return z[1]; })) / pcs.length, 1), 15, INK, 'end', '800'); });
+      for (var kk = 1; kk <= n; kk++) t += '<line x1="' + (namew + cw2 * kk).toFixed(1) + '" y1="' + hh + '" x2="' + (namew + cw2 * kk).toFixed(1) + '" y2="' + (hh + rh * sub.length) + '" stroke="#C9C5BC" stroke-width="1.5"/>';
+      t += '<line x1="' + namew + '" y1="' + hh + '" x2="' + namew + '" y2="' + (hh + rh * sub.length) + '" stroke="#C9C5BC" stroke-width="1.5"/>';
       return svg(title + ' : % de la VMAX record par joueur', W, hh + rh * sub.length + 4, t);
     }
     var tab = '<div style="display:flex;flex-direction:column;gap:4px">' + mk(ps.filter(function (p) { return p.grp === '3/4'; }), true) + mk(ps.filter(function (p) { return p.grp === 'Avant'; }), false) + '</div>';
@@ -18711,10 +18735,28 @@ NRG.SEED_ALBI="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAALQAAACnCAYAAAC4j3Y
       } catch (e) { status(esc(e.message), 'err'); }
     });
   };
+  function setIndiv(X, moved) {
+    cur = cur || {}; cur.X = X;
+    if (!cur.XC) { $('nrgK1').value = X.k1; $('nrgK2').value = X.k2; }
+    $('nrgXmlInfo').textContent = X.inst.length + ' lignes codées' + (moved ? ' (fichier déposé dans l’autre case, déplacé ici)' : '');
+    $('nrgKick').hidden = false;
+  }
+  function setCol(X, moved) {
+    cur = cur || {}; cur.XC = X; var k = N.kickoffs(X);
+    if (k) { if (k.k1 != null) $('nrgK1').value = k.k1; if (k.k2 != null) $('nrgK2').value = k.k2; $('nrgKick').hidden = false; }
+    $('nrgXmlColInfo').textContent = X.inst.length + ' lignes codées' + (k ? ' · coups d’envoi calés' : ' · aucun coup d’envoi trouvé') + (moved ? ' (fichier déposé dans l’autre case, déplacé ici)' : '');
+  }
   N.onXml = function (input) {
     var f = input.files && input.files[0]; if (!f) return;
     readFile(f).then(function (t) {
-      try { var X = N.parseXML(t); cur = cur || {}; cur.X = X; $('nrgK1').value = X.k1; $('nrgK2').value = X.k2; $('nrgXmlInfo').textContent = X.inst.length + ' lignes codées'; $('nrgKick').hidden = false; }
+      try { var X = N.parseXML(t); if (N.xmlKind(X) === 'col') { setCol(X, true); input.value = ''; status('Ce fichier est le codage collectif, je l’ai rangé dans la case « XML collectif ». La case « XML individuel » attend le fichier avec un code par joueur (INDIV).'); } else setIndiv(X); }
+      catch (e) { status('XML illisible : ' + esc(e.message), 'err'); }
+    });
+  };
+  N.onXmlCol = function (input) {
+    var f = input.files && input.files[0]; if (!f) return;
+    readFile(f).then(function (t) {
+      try { var X = N.parseXML(t); if (N.xmlKind(X) === 'indiv') { setIndiv(X, true); input.value = ''; status('Ce fichier est le codage individuel, je l’ai rangé dans la case « XML individuel ».'); } else setCol(X); }
       catch (e) { status('XML illisible : ' + esc(e.message), 'err'); }
     });
   };
