@@ -18779,16 +18779,19 @@ NRG.SEED_ALBI="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAALQAAACnCAYAAAC4j3Y
         var TK = null;
         if (cur.X) { var k1 = parseFloat($('nrgK1').value) || cur.X.k1, k2 = parseFloat($('nrgK2').value) || cur.X.k2, t = N.tasks(R, cur.X, k1, k2); TK = { C: t.C, n: t.n, skip: t.skip, k1: k1, k2: k2, miss: t.miss }; }
         R.players.forEach(function (p) { delete p.dev; ['m1', 'm2', 'all'].forEach(function (h) { delete p.eff[h].walk; delete p.tot[h].walk; }); p.q.forEach(function (q) { delete q.walk; }); });
-        var old = load().filter(function (x) { return x.id === 'rp_' + date + (cat !== 'Espoir' ? '_' + cat : ''); })[0];
+        var same = function (x) { return x.date === date && (x.cat || 'Espoir') === cat; };
+        var old = load().filter(same)[0];
         var m = matchFor(date, cat);
-        var rec = { id: 'rp_' + date + (cat !== 'Espoir' ? '_' + cat : ''), date: date, journee: j || (m && m.journee) || '', opp: opp, cat: cat, score: $('nrgScore').value.trim(), matchId: m ? m.id : null,
+        // Nouvel id à chaque génération : un id déjà supprimé une fois reste
+        // « supprimé » dans le cloud, et le rapport refait disparaissait au rechargement.
+        var rec = { id: 'rp_' + date + (cat !== 'Espoir' ? '_' + cat : '') + '_' + Date.now().toString(36), date: date, journee: j || (m && m.journee) || '', opp: opp, cat: cat, score: $('nrgScore').value.trim(), matchId: m ? m.id : null,
           oppLogo: cur.oppLogo || (old && old.oppLogo) || '', chaseKeep: null, R: R, TK: TK ? { C: TK.C, n: TK.n, skip: TK.skip, k1: TK.k1, k2: TK.k2 } : null, summary: N.summary(R, TK), created: Date.now() };
         cur.rec = rec;
         var msgs = [];
         if (R.unknown.length) msgs.push(R.unknown.length + ' boîtier(s) laissé(s) de côté : ' + R.unknown.map(esc).join(', ') + '.');
         if (TK && TK.miss && TK.miss.length) msgs.push('Codage vidéo : nom(s) non trouvé(s) dans le GPS : ' + TK.miss.map(esc).join(', ') + '.');
         if (!m) msgs.push('Aucun match du ' + frFromISO(date) + ' enregistré dans « Importer un match » : le rapport est quand même gardé.');
-        var saved = upsert(rec);
+        var saved = save(load().filter(function (x) { return !same(x); }).concat([rec]));
         status((saved ? 'Rapport enregistré dans le site.' : 'Rapport généré, mais l’enregistrement a échoué (stockage plein ?).') + (msgs.length ? '<br>' + msgs.join('<br>') : ''), msgs.length ? 'warn' : 'ok');
         cur.rec.assign = cur.assign;
         renderChaseChoice(rec);
